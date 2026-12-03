@@ -16,6 +16,11 @@ export interface Release { version: string; title: string; items: string[] }
 
 /** Newest first. Add an entry for each release. */
 export const CHANGELOG: Release[] = [
+  { version: '1.2.1', title: 'Packages that are checked, and a clear message for a half-unpacked install', items: [
+    'The Linux folder carries MANIFEST.sha256 and the launcher has --verify, which checks every file of an unpacked folder',
+    'A half-unpacked archive (the end of the program file left as empty bytes) used to crash in the system loader with only "Segmentation fault"; the launcher now says the archive was not fully unpacked and what to do',
+    'Releases check themselves: the archive is tested, unpacked and verified file by file before upload, the published files are downloaded again and checked against SHA256SUMS.txt, and the release notes explain how to check a download',
+  ] },
   { version: '1.2.0', title: 'Live view for matches, and the field rebuilt from the official CAD', items: [
     'Live view (match): a second pair of eyes for the driver. Connect to the robot and see the field and the robot from its own data, with no physics and no game pieces: smooth robot motion, the turret, hood and intake, camera presets, and a big readout with the match clock, which HUB is active and when it changes, and whether the robot is ready to shoot. It subscribes to a few topics at 20 Hz (editable in the Live view topics field), so it stays light on the field network. Esc leaves it',
     'The field is built from the official FIRST CAD (FE-2026 REBUILT Playing Field): a 7 MB model made by tools/build-field.mjs is drawn in the live view and in REBUILT sims (View: Collision shapes shows the physics bodies instead). docs/FIELD.md explains where every number comes from',
