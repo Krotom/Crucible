@@ -203,6 +203,21 @@ jobs:
             app/dist-release/*.tar.gz
             app/dist-release/*.zip
           if-no-files-found: error
+      # a package that does not unpack completely must never be released: test the archive, unpack it, and check every file against the manifest
+      - name: Check that the package unpacks completely
+        if: matrix.name != 'windows'
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tmp="$RUNNER_TEMP/unpack-check"; rm -rf "$tmp"; mkdir "$tmp"
+          if [ "${{ matrix.name }}" = "linux" ]; then
+            f="dist-release/BALTA-Crucible-$version-linux-x64.tar.gz"
+            gzip -t "$f"
+            tar -tzf "$f" > /dev/null
+            tar -xzf "$f" -C "$tmp"
+            (cd "$tmp"/BALTA-Crucible-* && sha256sum -c --quiet MANIFEST.sha256 && ./BALTA-Crucible --verify)
+          else
+            for f in dist-release/*.zip; do unzip -tq "$f"; done
+          fi
       # the Linux build is started for real, and updates itself from a local release server, before anything is released
       - name: Start the packaged app and try the self-update (Linux)
         if: matrix.name == 'linux'
@@ -258,6 +273,13 @@ jobs:
             echo "::error::the app carries a public update key but the UPDATE_SIGNING_KEY secret is not set: installed copies would refuse this release"
             exit 1
           fi
+      - name: Tell users how to check what they downloaded
+        run: |
+          cat >> notes.md <<'EOF'
+
+          ---
+          **Checking the download (Linux):** `sha256sum -c --ignore-missing SHA256SUMS.txt`, then unpack with `tar -xzf BALTA-Crucible-*-linux-x64.tar.gz` and wait for it to finish (do not start the app while an archive tool is still working). `./BALTA-Crucible --verify` checks an unpacked folder.
+          EOF
       - name: Create the release, or update its files
         run: |
           prerelease=""
@@ -267,3 +289,10 @@ jobs:
           else
             gh release create "$TAG" dist/* --title "BALTA Crucible ${{ needs.plan.outputs.version }}" --notes-file notes.md --target "${{ needs.plan.outputs.sha }}" $prerelease
           fi
+      # download what was just published and check it against the checksums: a file damaged on the way up would be caught here, not by a user
+      - name: Check the published files
+        run: |
+          rm -rf verify && mkdir verify
+          gh release download "$TAG" --dir verify
+          cd verify
+          sha256sum -c --quiet SHA256SUMS.txt

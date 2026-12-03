@@ -4,6 +4,7 @@
 //   macOS:   BALTA Crucible.app (ad-hoc signed, not notarised)      -> dist-release/BALTA-Crucible-<version>-mac-<arch>.zip
 // Everything is built from the Electron runtime in node_modules (so the packaged app runs on exactly the Electron the tests ran on).
 import { spawnSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -53,6 +54,27 @@ function putApp(resources) {
   fs.cpSync(path.join(repo, 'robot-lib'), path.join(tool, 'robot-lib'), { recursive: true })
 }
 
+/** MANIFEST.sha256 inside the Linux folder: `./BALTA-Crucible --verify` (or sha256sum -c MANIFEST.sha256) tells a complete extraction from a half-written one. */
+function writeManifest(dir) {
+  const lines = []
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const full = path.join(d, e.name)
+      if (e.isDirectory()) walk(full)
+      else if (e.isFile() && !(d === dir && e.name === 'MANIFEST.sha256')) {
+        const h = crypto.createHash('sha256')
+        const fd = fs.openSync(full, 'r')
+        const buf = Buffer.allocUnsafe(4 << 20)
+        for (let n; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n))
+        fs.closeSync(fd)
+        lines.push(`${h.digest('hex')}  ${path.relative(dir, full).split(path.sep).join('/')}`)
+      }
+    }
+  }
+  walk(dir)
+  fs.writeFileSync(path.join(dir, 'MANIFEST.sha256'), lines.join('\n') + '\n')
+}
+
 if (process.platform === 'linux') {
   const folder = `BALTA-Crucible-${version}-linux-${arch}`
   const stage = path.join(stageRoot, folder)
@@ -66,6 +88,18 @@ if (process.platform === 'linux') {
   // the launcher: Electron's sandbox needs a root-owned setuid helper, which an unpacked archive cannot have. Without it the app starts with --no-sandbox (the page is the app's own, served from this computer only).
   fs.writeFileSync(path.join(stage, 'BALTA-Crucible'), `#!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
+if [ "$1" = "--verify" ]; then
+  cd "$HERE" && sha256sum -c --quiet MANIFEST.sha256 && echo "All files are intact."
+  exit $?
+fi
+# A half-written extraction (an archive tool still running, or stopped early) leaves the end of the big program file as zeros and crashes the
+# loader before the app starts, with only "Segmentation fault". Say what is wrong instead.
+if [ -z "$(tail -c 4096 "$HERE/balta-crucible" | tr -d '\\000' | head -c 1)" ]; then
+  echo "BALTA Crucible: the program file looks incomplete (it ends in empty bytes)." >&2
+  echo "The archive was probably not fully unpacked. Unpack it again with  tar -xzf BALTA-Crucible-*-linux-x64.tar.gz  and wait for it to finish;" >&2
+  echo "check the download itself with  sha256sum -c SHA256SUMS.txt  (from the release page). Check an unpacked folder with  ./BALTA-Crucible --verify" >&2
+  exit 1
+fi
 SANDBOX=""
 if [ ! -u "$HERE/chrome-sandbox" ] || [ "$(stat -c %U "$HERE/chrome-sandbox" 2>/dev/null)" != "root" ]; then SANDBOX="--no-sandbox"; fi
 exec "$HERE/balta-crucible" $SANDBOX "$@"
@@ -83,7 +117,9 @@ Categories=Education;Science;
 Run ./BALTA-Crucible  (or double-click balta-crucible.desktop after "Allow launching").
 The robot integration tool is in resources/integrator (run it with:  ELECTRON_RUN_AS_NODE=1 ./balta-crucible resources/integrator/integrate-robot.mjs <robot project>).
 If the window does not open, run it from a terminal and read the message.
+To check that this folder was unpacked completely:  ./BALTA-Crucible --verify
 `)
+  writeManifest(stage)
   const out = path.join(outDir, `${folder}.tar.gz`)
   run('tar', ['-czf', out, '-C', stageRoot, folder])
   console.log(`\npackaged ${out} (${(fs.statSync(out).size / 1048576).toFixed(1)} MB)`)
